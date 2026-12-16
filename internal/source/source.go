@@ -1,4 +1,10 @@
-package goimg
+// Package source turns a user-supplied reference (local path, file:// URL,
+// http(s) URL, data URL or an HTML page that embeds an image) into a local
+// file that the renderer can decode.
+//
+// It is internal because the way a reference is fetched is an implementation
+// detail of goimg; the public API stays focused on drawing things.
+package source
 
 import (
 	"bytes"
@@ -21,26 +27,39 @@ const (
 	userAgent        = "goimg/1.0 (+https://github.com/cozykun/goimg)"
 )
 
-type sourceKind int
-
-const (
-	sourceLocal sourceKind = iota
-	sourceRemoteImage
-	sourceRemoteVideo
-	sourceRemotePage
-)
-
-// resolvedSource holds a fetched or local source ready for rendering.
-type resolvedSource struct {
-	kind      sourceKind
-	localPath string // for local or downloaded temp file
-	cleanup   func()
-	mime      string
+// Video file extensions handled by the video playback path.
+var videoExtensions = map[string]struct{}{
+	"mp4": {}, "avi": {}, "mov": {}, "mkv": {}, "webm": {},
+	"flv": {}, "wmv": {}, "gif": {},
 }
 
-func (r *resolvedSource) Close() {
+// Kind says how a resolved source should be played back.
+type Kind int
+
+const (
+	// Local is a file already present on disk.
+	Local Kind = iota
+	// Image is a still image.
+	Image
+	// Video is a video file or an animated GIF.
+	Video
+)
+
+// Resolved holds a fetched or local source ready for rendering.
+type Resolved struct {
+	Kind Kind
+	// Path is the local filesystem path of the source. For remote and data
+	// URLs this points at a temporary file owned by the Resolved value.
+	Path    string
+	cleanup func()
+}
+
+// Close removes any temporary file created while resolving a remote or data
+// URL. It is safe to call on a nil receiver and more than once.
+func (r *Resolved) Close() {
 	if r != nil && r.cleanup != nil {
 		r.cleanup()
+		r.cleanup = nil
 	}
 }
 
@@ -78,7 +97,9 @@ func pathFromRef(ref string) string {
 	return ref
 }
 
-func resolveSource(ref string) (*resolvedSource, error) {
+// Resolve locates the media referenced by ref and, for remote and data URLs,
+// downloads it to a temporary file. The caller must Close the result.
+func Resolve(ref string) (*Resolved, error) {
 	ref = strings.TrimSpace(ref)
 	if ref == "" {
 		return nil, fmt.Errorf("goimg: empty source")
@@ -96,6 +117,11 @@ func resolveSource(ref string) (*resolvedSource, error) {
 			return nil, fmt.Errorf("goimg: invalid file URL: %w", err)
 		}
 		p := filepath.FromSlash(u.Path)
+		// file://C:/x is malformed — the drive parses as the host — but it is
+		// what Windows dialogs hand out, so put the drive back.
+		if len(u.Host) == 2 && u.Host[1] == ':' {
+			p = filepath.FromSlash(u.Host + u.Path)
+		}
 		// Windows file:///C:/... gives /C:/...
 		if len(p) > 2 && p[0] == os.PathSeparator && p[2] == ':' {
 			p = p[1:]
@@ -113,10 +139,14 @@ func resolveSource(ref string) (*resolvedSource, error) {
 	if fi.IsDir() {
 		return nil, fmt.Errorf("goimg: %q is a directory", abs)
 	}
-	return &resolvedSource{kind: sourceLocal, localPath: abs}, nil
+	kind := Image
+	if isLikelyVideoRef(abs, "") {
+		kind = Video
+	}
+	return &Resolved{Kind: kind, Path: abs}, nil
 }
 
-func resolveDataURL(ref string) (*resolvedSource, error) {
+func resolveDataURL(ref string) (*Resolved, error) {
 	// data:[<mediatype>][;base64],<data>
 	comma := strings.Index(ref, ",")
 	if comma < 0 {
@@ -158,7 +188,7 @@ func resolveDataURL(ref string) (*resolvedSource, error) {
 	return writeTempSource(b, mime, "")
 }
 
-func resolveRemote(ref string) (*resolvedSource, error) {
+func resolveRemote(ref string) (*Resolved, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), fetchTimeout)
 	defer cancel()
 
@@ -227,7 +257,7 @@ func fetchBytes(ctx context.Context, ref string) ([]byte, string, string, error)
 	return b, mime, finalURL, nil
 }
 
-func writeTempSource(b []byte, mime, srcURL string) (*resolvedSource, error) {
+func writeTempSource(b []byte, mime, srcURL string) (*Resolved, error) {
 	ext := extFromMimeOrURL(mime, srcURL, b)
 	f, err := os.CreateTemp("", "goimg-src-*"+ext)
 	if err != nil {
@@ -243,17 +273,17 @@ func writeTempSource(b []byte, mime, srcURL string) (*resolvedSource, error) {
 		os.Remove(name)
 		return nil, err
 	}
-	kind := sourceRemoteImage
+	kind := Image
 	if isLikelyVideoRef(name, mime) && !isLikelyImageMime(mime) {
-		kind = sourceRemoteVideo
+		kind = Video
 	}
 	if strings.EqualFold(strings.TrimSpace(strings.Split(mime, ";")[0]), "image/gif") || strings.EqualFold(ext, ".gif") {
-		kind = sourceRemoteVideo
+		kind = Video
 	}
 	if !isLikelyVideoRef(name, mime) && looksLikeImageBytes(b) {
-		kind = sourceRemoteImage
+		kind = Image
 	}
-	return &resolvedSource{kind: kind, localPath: name, mime: mime, cleanup: func() { os.Remove(name) }}, nil
+	return &Resolved{Kind: kind, Path: name, cleanup: func() { os.Remove(name) }}, nil
 }
 
 func extFromMimeOrURL(mime, srcURL string, b []byte) string {
