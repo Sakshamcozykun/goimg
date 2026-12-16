@@ -15,6 +15,8 @@ import (
 	"image"
 	"os"
 	"strconv"
+
+	"github.com/cozykun/goimg/internal/source"
 )
 
 // Default render bounds when the terminal size cannot be determined.
@@ -33,12 +35,6 @@ const (
 	// Maximum palette size for the built-in sixel encoder.
 	maxPalette = 256
 )
-
-// Video file extensions handled by the video playback path.
-var videoExtensions = map[string]struct{}{
-	"mp4": {}, "avi": {}, "mov": {}, "mkv": {}, "webm": {},
-	"flv": {}, "wmv": {}, "gif": {},
-}
 
 // Config holds rendering options.
 type Config struct {
@@ -108,27 +104,27 @@ func ViewVideo(path string) error {
 // View displays an image or video from a local path, file:// URL, http(s)
 // URL, data URL, or a web/JS page that contains an image.
 func (p *Player) View(ref string) error {
-	src, err := resolveSource(ref)
+	src, err := source.Resolve(ref)
 	if err != nil {
 		return err
 	}
 	defer src.Close()
 
-	if src.kind == sourceRemoteVideo || isLikelyVideoRef(src.localPath, src.mime) {
-		return p.viewVideoFile(src.localPath)
+	if src.Kind == source.Video {
+		return p.viewVideoFile(src.Path)
 	}
-	return p.viewImageFile(src.localPath, ref)
+	return p.viewImageFile(src.Path, ref)
 }
 
 // ViewImage decodes and displays an image from a local path, URL, data URL,
 // or web/JS page that contains an image.
 func (p *Player) ViewImage(ref string) error {
-	src, err := resolveSource(ref)
+	src, err := source.Resolve(ref)
 	if err != nil {
 		return err
 	}
 	defer src.Close()
-	return p.viewImageFile(src.localPath, ref)
+	return p.viewImageFile(src.Path, ref)
 }
 
 func (p *Player) viewImageFile(localPath, originalRef string) error {
@@ -175,12 +171,12 @@ func TestPattern() error {
 
 // ViewVideo plays a video (or animated GIF) from a local path or remote URL.
 func (p *Player) ViewVideo(ref string) error {
-	src, err := resolveSource(ref)
+	src, err := source.Resolve(ref)
 	if err != nil {
 		return err
 	}
 	defer src.Close()
-	return p.viewVideoFile(src.localPath)
+	return p.viewVideoFile(src.Path)
 }
 
 func (p *Player) viewVideoFile(localPath string) error {

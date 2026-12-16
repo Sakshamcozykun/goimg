@@ -86,28 +86,3 @@ func TestRenderImageToFile(t *testing.T) {
 		t.Fatal("expected output")
 	}
 }
-
-func TestResolveDataURL(t *testing.T) {
-	// 1x1 red PNG
-	const data = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII="
-	src, err := resolveSource(data)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer src.Close()
-	if src.localPath == "" {
-		t.Fatal("expected localPath")
-	}
-	if _, err := os.Stat(src.localPath); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestExtractImageURL(t *testing.T) {
-	html := `<html><head><meta property="og:image" content="/img/poster.jpg"></head></html>`
-	got := extractImageURL([]byte(html), "https://example.com/movie/1")
-	want := "https://example.com/img/poster.jpg"
-	if got != want {
-		t.Fatalf("got %q want %q", got, want)
-	}
-}
