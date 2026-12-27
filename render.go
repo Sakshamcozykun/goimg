@@ -133,8 +133,7 @@ func encodeSixel(rgb []byte, width, height, maxPalette int) string {
 	}
 
 	var sb strings.Builder
-	sb.WriteByte('"')
-	sb.WriteString("0;0;")
+	sb.WriteString(`"1;1;`)
 	sb.WriteString(strconv.Itoa(width))
 	sb.WriteByte(';')
 	sb.WriteString(strconv.Itoa(height))
@@ -146,16 +145,22 @@ func encodeSixel(rgb []byte, width, height, maxPalette int) string {
 		fmt.Fprintf(&sb, "#%d;2;%d;%d;%d", i, pr, pg, pb)
 	}
 
-	for ci := 0; ci < len(palette); ci++ {
-		fmt.Fprintf(&sb, "#%d", ci)
-		y := 0
-		for y < height {
-			x := 0
-			lineStarted := false
-			for x < width {
+	// Sixel draws one six-pixel band at a time. Within a band every color is
+	// overlaid on the same rows, with '$' returning the cursor to column 0
+	// before the next color and '-' advancing to the next band. Empty columns
+	// before or between pixels must be emitted as '?' so later pixels do not
+	// shift left.
+	for band := 0; band*6 < height; band++ {
+		y0 := band * 6
+		firstColor := true
+		for ci := range palette {
+			var row strings.Builder
+			row.Grow(width)
+			hasPixels := false
+			for x := 0; x < width; x++ {
 				var bits byte
 				for bit := 0; bit < 6; bit++ {
-					yy := y + bit
+					yy := y0 + bit
 					if yy >= height {
 						break
 					}
@@ -164,19 +169,21 @@ func encodeSixel(rgb []byte, width, height, maxPalette int) string {
 					}
 				}
 				if bits != 0 {
-					sb.WriteByte(63 + bits)
-					lineStarted = true
-				} else if lineStarted {
-					sb.WriteByte('?')
+					hasPixels = true
 				}
-				x++
+				row.WriteByte(63 + bits)
 			}
-			sb.WriteByte('$')
-			y += 6
+			if !hasPixels {
+				continue
+			}
+			if !firstColor {
+				sb.WriteByte('$')
+			}
+			firstColor = false
+			fmt.Fprintf(&sb, "#%d%s", ci, strings.TrimRight(row.String(), "?"))
 		}
 		sb.WriteByte('-')
 	}
-	sb.WriteByte('-')
 	return sb.String()
 }
 
